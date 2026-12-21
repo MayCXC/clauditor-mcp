@@ -4,7 +4,7 @@
  *
  * References:
  * - Envelope serialization, nested-tag escaping, `.key` auth handshake, and
- *   config directory resolution: Claude Code 2.1.295 (`native-claudejs-orig.js`)
+ *   config directory resolution: Claude Code `peerProtocol:1` (`2.1.295` / `2.1.333`)
  * - Socket directory/ownership checks and sliding-window rate limiter:
  *   https://github.com/langchain-ai/deepagents/blob/main/libs/talon/deepagents_talon/claude_sessions.py
  * - UDS write-to-close framing, filesystem isolation, and drop-report suppression:
@@ -20,10 +20,19 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const PEER_PROTOCOL_VERSION = 1;
+export const PEER_FEATURE_NOTIFY_IDLE = "notify_idle";
 export const MAX_SEND_CHARS = 32_000;
 export const MAX_INBOX_LINE_BYTES = 256 * 1024;
 export const SOCKET_IO_TIMEOUT_MS = 10_000;
 export const INBOX_IDLE_TIMEOUT_MS = 30_000;
+
+/**
+ * True when a target session's advertised `peerProtocol` is compatible with
+ * this bridge (`undefined` when no registry record is present, or `PEER_PROTOCOL_VERSION`).
+ */
+export function isSupportedPeerProtocol(protocol: number | undefined): boolean {
+  return protocol === undefined || protocol === PEER_PROTOCOL_VERSION;
+}
 
 const ENVELOPE_TAG = "cross-session-message";
 const NESTED_TAG_RE = /<(?=\/?cross-session-message(?:[>\s/]|$))/gi;
@@ -85,7 +94,7 @@ function sanitizeAttr(value: string): string {
 }
 
 /**
- * Serialize a `<cross-session-message>` frame in Claude Code 2.1.295's exact
+ * Serialize a `<cross-session-message>` frame in Claude Code's `peerProtocol:1`
  * attribute order (`from`, `from-session`, `hop-chain`, `from-name`, `from-mode`).
  */
 export function buildEnvelope(opts: EnvelopeOptions, body: string): string {
@@ -174,7 +183,7 @@ export function chooseInboxSocketPath(
 
 /**
  * Read a peer's 32-hex auth token from `sessions/<pid>.<sha256(socket)>.key`,
- * the optional first-line handshake accepted by Claude Code 2.1.295's inbox.
+ * the optional first-line handshake accepted by Claude Code's `peerProtocol:1` inbox.
  */
 export function readPeerAuthToken(pid: number, socketPath: string, sessionsDir: string): string | undefined {
   const sockHash = createHash("sha256").update(resolve(socketPath)).digest("hex");

@@ -1,13 +1,15 @@
 /**
  * sessions: installation-agnostic Claude Code session discovery, multi-project
- * transcript lookup, target resolution, and verified Claude Code version guard.
+ * transcript lookup, target resolution, and per-session `peerProtocol` /
+ * `peerFeatures` compatibility checks.
  *
  * References:
  * - `claude agents --json` CLI output schema: https://code.claude.com/docs/en/cli-reference
- * - Peer registry socket verification and verified-version warning:
+ * - Peer registry socket verification:
  *   https://github.com/langchain-ai/deepagents/blob/main/libs/talon/deepagents_talon/claude_sessions.py
- * - Peer registry fields (`pid`, `sessionId`, `peerProtocol`, `messagingSocketPath`):
- *   Claude Code 2.1.295 (`~/.config/claude/sessions/<pid>.json`)
+ * - Peer registry fields (`pid`, `sessionId`, `peerProtocol`, `peerFeatures`,
+ *   `messagingSocketPath`) and `notify_idle` capability check:
+ *   Claude Code `peerProtocol:1` (`~/.config/claude/sessions/<pid>.json`)
  */
 
 import { spawnSync } from "node:child_process";
@@ -17,45 +19,23 @@ import {
   defaultSocketDirs,
   isOwned,
   isPrivateDir,
+  isSupportedPeerProtocol,
+  PEER_FEATURE_NOTIFY_IDLE,
   resolveClaudeConfigDir,
   SOCKET_IO_TIMEOUT_MS,
 } from "./peer-wire.js";
 
-/** Claude Code versions whose peerProtocol:1 wire and transcript formats were verified directly. */
-export const VERIFIED_CLAUDE_CODE_VERSIONS: ReadonlySet<string> = new Set(["2.1.295"]);
-
-let versionChecked = false;
-
-export function warnIfUnverifiedClaudeVersion(
-  readVersion: () => string | undefined = readInstalledClaudeVersion,
-  warn: (msg: string) => void = (msg) => console.error(msg),
-): void {
-  if (versionChecked) return;
-  versionChecked = true;
-  const version = readVersion();
-  if (!version || VERIFIED_CLAUDE_CODE_VERSIONS.has(version)) return;
-  warn(
-    `[clauditor] Claude Code ${version} is not in verified peerProtocol:1 versions ` +
-      `(${[...VERIFIED_CLAUDE_CODE_VERSIONS].join(", ")}); unrecognized frames will be dropped`,
-  );
-}
-
-export function _resetVersionCheckForTest(): void {
-  versionChecked = false;
-}
-
-function readInstalledClaudeVersion(): string | undefined {
-  try {
-    const proc = spawnSync("claude", ["--version"], {
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: SOCKET_IO_TIMEOUT_MS,
-      encoding: "utf8",
-    });
-    if (proc.status !== 0 || !proc.stdout) return undefined;
-    return proc.stdout.trim().split(/\s+/, 1)[0] || undefined;
-  } catch {
-    return undefined;
+/**
+ * True when the target session is compatible with `notify_when_idle`.
+ * Mirrors Claude Code's own capability check: when a peer registry record
+ * vouches for the session, `peerFeatures` must explicitly list `"notify_idle"`;
+ * when no registry record is present, capability is unknown and allowed.
+ */
+export function peerSupportsIdleNotice(session: Pick<SessionInfo, "peerProtocol" | "peerFeatures">): boolean {
+  if (session.peerFeatures !== undefined) {
+    return session.peerFeatures.includes(PEER_FEATURE_NOTIFY_IDLE);
   }
+  return session.peerProtocol === undefined;
 }
 
 export interface SupervisorRow {
@@ -105,6 +85,7 @@ interface PeerRegistryRecord {
   jobId?: string;
   startedAt?: number;
   peerProtocol?: number;
+  peerFeatures?: string[];
   messagingSocketPath?: string;
 }
 
@@ -131,6 +112,9 @@ function readPeerRegistry(sessionsDir: string): PeerRegistryRecord[] {
       if (typeof raw.jobId === "string") rec.jobId = raw.jobId;
       if (typeof raw.startedAt === "number") rec.startedAt = raw.startedAt;
       if (typeof raw.peerProtocol === "number") rec.peerProtocol = raw.peerProtocol;
+      if (Array.isArray(raw.peerFeatures)) {
+        rec.peerFeatures = raw.peerFeatures.filter((f): f is string => typeof f === "string");
+      }
       if (typeof raw.messagingSocketPath === "string") rec.messagingSocketPath = raw.messagingSocketPath;
       out.push(rec);
     } catch {
@@ -211,6 +195,7 @@ export type SessionInfo = {
   live: boolean;
   canMessage: boolean;
   peerProtocol?: number;
+  peerFeatures?: string[];
   status?: string;
   state?: string;
   kind?: string;
@@ -236,7 +221,6 @@ export interface DiscoverOptions {
 
 export function discoverSessions(opts: DiscoverOptions = {}): SessionInfo[] {
   const configDir = opts.configDir ?? resolveClaudeConfigDir();
-  if (opts.rows === undefined) warnIfUnverifiedClaudeVersion();
   const projectsDir = opts.projectsDir ?? join(configDir, "projects");
   const sessionsDir = opts.sessionsDir ?? join(configDir, "sessions");
   const sockDirs = opts.socketDirs ?? defaultSocketDirs();
@@ -271,12 +255,13 @@ export function discoverSessions(opts: DiscoverOptions = {}): SessionInfo[] {
     const info: SessionInfo = {
       name: reg?.name ?? row.name ?? row.id ?? sessionId ?? "unknown",
       live: alive,
-      canMessage: alive && socketPath !== undefined,
+      canMessage: alive && socketPath !== undefined && isSupportedPeerProtocol(reg?.peerProtocol),
     };
     if (row.id) info.id = row.id;
     if (sessionId) info.sessionId = sessionId;
     if (pid !== undefined) info.pid = pid;
     if (reg?.peerProtocol !== undefined) info.peerProtocol = reg.peerProtocol;
+    if (reg?.peerFeatures !== undefined) info.peerFeatures = reg.peerFeatures;
     const status = reg?.status ?? row.status;
     if (status) info.status = status;
     if (row.state) info.state = row.state;
@@ -298,11 +283,12 @@ export function discoverSessions(opts: DiscoverOptions = {}): SessionInfo[] {
       name: reg.name ?? reg.jobId ?? reg.sessionId ?? `pid-${reg.pid}`,
       pid: reg.pid,
       live: true,
-      canMessage: socketPath !== undefined,
+      canMessage: socketPath !== undefined && isSupportedPeerProtocol(reg.peerProtocol),
     };
     if (reg.jobId) info.id = reg.jobId;
     if (reg.sessionId) info.sessionId = reg.sessionId;
     if (reg.peerProtocol !== undefined) info.peerProtocol = reg.peerProtocol;
+    if (reg.peerFeatures !== undefined) info.peerFeatures = reg.peerFeatures;
     if (reg.status) info.status = reg.status;
     if (reg.kind) info.kind = reg.kind;
     if (reg.cwd) info.cwd = reg.cwd;

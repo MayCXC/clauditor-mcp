@@ -92,6 +92,7 @@ const PublicSessionSchema = z.object({
   live: z.boolean(),
   canMessage: z.boolean(),
   peerProtocol: z.number().optional(),
+  peerFeatures: z.array(z.string()).optional(),
   status: z.string().optional(),
   state: z.string().optional(),
   kind: z.string().optional(),

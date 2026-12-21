@@ -27,6 +27,7 @@ import {
   INBOX_IDLE_TIMEOUT_MS,
   isOwned,
   isPrivateDir,
+  isSupportedPeerProtocol,
   MAX_INBOX_LINE_BYTES,
   MAX_SEND_CHARS,
   parseEnvelope,
@@ -38,7 +39,7 @@ import {
   SOCKET_IO_TIMEOUT_MS,
   writeUnixPayload,
 } from "./peer-wire.js";
-import type { SessionInfo } from "./sessions.js";
+import { peerSupportsIdleNotice, type SessionInfo } from "./sessions.js";
 
 const MAX_OUTSTANDING = 256;
 const CORRELATION_MS = 12 * 3600 * 1000;
@@ -495,6 +496,11 @@ export class PeerBridge {
     if (!target.live || !target.socketPath || target.pid === undefined) {
       throw new Error(`Session "${target.name}" is not live or has no verified inbox socket`);
     }
+    if (!isSupportedPeerProtocol(target.peerProtocol)) {
+      throw new Error(
+        `Session "${target.name}" advertises unsupported peerProtocol ${target.peerProtocol} (supported: ${PEER_PROTOCOL_VERSION})`,
+      );
+    }
     const targetSocket = resolve(target.socketPath);
     if (!isPrivateDir(dirname(targetSocket)) || !isOwned(targetSocket, "sock")) {
       throw new Error(`Target socket failed verification: ${targetSocket}`);
@@ -537,7 +543,7 @@ export class PeerBridge {
     });
 
     let idleMsgId: string | undefined;
-    if (params.notifyWhenIdle !== false) {
+    if (params.notifyWhenIdle !== false && peerSupportsIdleNotice(target)) {
       idleMsgId = randomUUID();
       frames.push({
         msgV: PEER_PROTOCOL_VERSION,

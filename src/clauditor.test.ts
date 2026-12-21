@@ -13,19 +13,20 @@ import {
   chooseInboxSocketPath,
   createPeerDropReporter,
   hopIdForAddress,
+  isSupportedPeerProtocol,
   parseEnvelope,
+  PEER_FEATURE_NOTIFY_IDLE,
   PEER_PROTOCOL_VERSION,
   resolveClaudeConfigDir,
   SlidingRateLimit,
   writeUnixPayload,
 } from "./peer-wire.js";
 import {
-  _resetVersionCheckForTest,
   type DiscoverOptions,
   discoverSessions,
+  peerSupportsIdleNotice,
   resolveSessionTarget,
   type SessionInfo,
-  warnIfUnverifiedClaudeVersion,
 } from "./sessions.js";
 import {
   listSessionSubagents,
@@ -358,19 +359,51 @@ describe("peer-wire primitives", () => {
   });
 });
 
-describe("session discovery and version guard", () => {
-  test("warnIfUnverifiedClaudeVersion warns once for unknown versions and stays quiet for 2.1.295", () => {
-    _resetVersionCheckForTest();
-    const warnings: string[] = [];
-    warnIfUnverifiedClaudeVersion(() => "2.1.295", (m) => warnings.push(m));
-    expect(warnings).toHaveLength(0);
+describe("session discovery and peerProtocol compatibility", () => {
+  test("isSupportedPeerProtocol and peerSupportsIdleNotice follow Claude Code peerProtocol:1 capability rules", () => {
+    expect(isSupportedPeerProtocol(undefined)).toBe(true);
+    expect(isSupportedPeerProtocol(PEER_PROTOCOL_VERSION)).toBe(true);
+    expect(isSupportedPeerProtocol(2)).toBe(false);
+    expect(isSupportedPeerProtocol(0)).toBe(false);
 
-    _resetVersionCheckForTest();
-    warnIfUnverifiedClaudeVersion(() => "2.2.0", (m) => warnings.push(m));
-    warnIfUnverifiedClaudeVersion(() => "2.2.0", (m) => warnings.push(m));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("2.2.0");
-    _resetVersionCheckForTest();
+    // No registry record: unknown capability, allowed.
+    expect(peerSupportsIdleNotice({})).toBe(true);
+    // Registry record with peerProtocol:1 and explicit notify_idle feature: supported.
+    expect(peerSupportsIdleNotice({ peerProtocol: 1, peerFeatures: [PEER_FEATURE_NOTIFY_IDLE] })).toBe(true);
+    // Registry record with peerProtocol:1 but empty or missing peerFeatures: unsupported.
+    expect(peerSupportsIdleNotice({ peerProtocol: 1, peerFeatures: [] })).toBe(false);
+    expect(peerSupportsIdleNotice({ peerProtocol: 1 })).toBe(false);
+  });
+
+  test("discoverSessions marks unsupported peerProtocol non-messageable and preserves peerFeatures", async () => {
+    const dir = makeTempDir();
+    const peer = await startMockPeer(dir);
+    try {
+      const configDir = join(dir, "config");
+      const sessionsDir = join(configDir, "sessions");
+      mkdirSync(sessionsDir, { recursive: true });
+      writeFileSync(
+        join(sessionsDir, `${peer.pid}.json`),
+        JSON.stringify({
+          pid: peer.pid,
+          sessionId: "99999999-9999-9999-9999-999999999999",
+          name: "future-peer",
+          status: "idle",
+          peerProtocol: 2,
+          peerFeatures: ["notify_idle"],
+          messagingSocketPath: peer.socketPath,
+        }),
+      );
+
+      const sessions = discoverSessions({ configDir, socketDirs: [join(dir, "socks")], rows: [] });
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]?.live).toBe(true);
+      expect(sessions[0]?.peerProtocol).toBe(2);
+      expect(sessions[0]?.peerFeatures).toEqual(["notify_idle"]);
+      expect(sessions[0]?.canMessage).toBe(false);
+    } finally {
+      await peer.close();
+    }
   });
 
   test("discoverSessions merges registry, supervisor rows, and multi-project transcripts", async () => {
@@ -398,6 +431,7 @@ describe("session discovery and version guard", () => {
           name: "alpha",
           status: "idle",
           peerProtocol: 1,
+          peerFeatures: ["notify_idle", "artifact_yield"],
           messagingSocketPath: peer.socketPath,
           cwd: "/work/a",
         }),
@@ -422,6 +456,8 @@ describe("session discovery and version guard", () => {
       expect(liveOnly[0]?.id).toBe("alpha-job");
       expect(liveOnly[0]?.live).toBe(true);
       expect(liveOnly[0]?.canMessage).toBe(true);
+      expect(liveOnly[0]?.peerProtocol).toBe(1);
+      expect(liveOnly[0]?.peerFeatures).toEqual(["notify_idle", "artifact_yield"]);
       expect(liveOnly[0]?.transcriptPath).toBe(join(projA, `${liveSessionId}.jsonl`));
 
       const all = discoverSessions({ ...dOpts, includeStopped: true });
@@ -743,6 +779,53 @@ describe("PeerBridge UDS transport and correlation", () => {
       await peer.close();
     }
   });
+
+  test("sendMessage rejects unsupported peerProtocol and skips notify_when_idle when peer omits notify_idle", async () => {
+    const dir = makeTempDir();
+    const peer = await startMockPeer(dir, "cap-peer.sock");
+    const bridge = new PeerBridge({
+      peerName: "auditor-cap",
+      socketPath: join(dir, "socks", "cap-inbox.sock"),
+      sessionsDir: join(dir, "sessions"),
+    });
+    await bridge.start();
+    try {
+      await expect(
+        bridge.sendMessage({
+          target: {
+            name: "future-peer",
+            pid: peer.pid,
+            live: true,
+            canMessage: false,
+            peerProtocol: 2,
+            socketPath: peer.socketPath,
+          },
+          message: "Should fail",
+        }),
+      ).rejects.toThrow("unsupported peerProtocol 2");
+      expect(peer.received).toHaveLength(0);
+
+      const receipt = await bridge.sendMessage({
+        target: {
+          name: "no-idle-peer",
+          pid: peer.pid,
+          live: true,
+          canMessage: true,
+          peerProtocol: 1,
+          peerFeatures: [],
+          socketPath: peer.socketPath,
+        },
+        message: "Still delivered without idle notice",
+      });
+      expect(receipt.idleMsgId).toBeUndefined();
+      for (let i = 0; i < 20 && peer.received.length < 1; i++) await Bun.sleep(10);
+      expect(peer.received).toHaveLength(1);
+      expect(peer.received[0]?.type).toBe("user");
+    } finally {
+      await bridge.close();
+      await peer.close();
+    }
+  });
 });
 
 describe("MCP server over Streamable HTTP and stdio", () => {
@@ -783,6 +866,7 @@ describe("MCP server over Streamable HTTP and stdio", () => {
         name: "demo-peer",
         status: "idle",
         peerProtocol: 1,
+        peerFeatures: ["notify_idle"],
         messagingSocketPath: peer.socketPath,
       }),
     );

@@ -74,9 +74,9 @@ When binding to a non-loopback address without `--token`, clauditor-mcp generate
 
 ## Claude Code interface dependencies
 
-clauditor-mcp requires no patches to Claude Code and depends strictly on these local Claude Code 2.1.295 interfaces (checked at startup via `claude --version`):
+clauditor-mcp requires no patches to Claude Code and depends strictly on these local `peerProtocol:1` interfaces (checked per session via `peerProtocol` and `peerFeatures` in `sessions/<pid>.json`, and `msgV: 1` on every UDS frame):
 
-- Peer registry records at `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` (`peerProtocol: 1`, `messagingSocketPath`, `sessionId`, `name`, `status`).
+- Peer registry records at `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` (`peerProtocol: 1`, `peerFeatures`, `messagingSocketPath`, `sessionId`, `name`, `status`).
 - Optional peer auth keys at `$CLAUDE_CONFIG_DIR/sessions/<pid>.<sha256(socketPath)>.key`.
 - User-owned `0700` socket directories (`$XDG_RUNTIME_DIR/cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>`).
 - `peerProtocol:1` NDJSON UDS frames (`auth`, `user` with `<cross-session-message>`, `peer_message_status`, `notify_when_idle`, `peer_idle_notice`).
