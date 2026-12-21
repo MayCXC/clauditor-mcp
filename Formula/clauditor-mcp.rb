@@ -1,26 +1,26 @@
 class ClauditorMcp < Formula
   desc "MCP server for inspecting and messaging live Claude Code sessions"
   homepage "https://github.com/MayCXC/clauditor-mcp"
-  version "0.1.0"
+  version "0.1.1"
   license "BSD-3-Clause"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/MayCXC/clauditor-mcp/releases/download/v#{version}/clauditor-mcp-darwin-arm64"
-      sha256 "09dc607dfc3e3b12b849a1648bf21a9d713ff31c73236c14cf3e004511cf0fef"
+      sha256 "af0353135130d8a3079cf0d76d6189f97499c7145faa6b30d2da66497ca233c1"
     else
       url "https://github.com/MayCXC/clauditor-mcp/releases/download/v#{version}/clauditor-mcp-darwin-x64"
-      sha256 "d7d24d6d22ec2be3164104fc77af8f45d9d800b21753e027dc423382cd0aee15"
+      sha256 "ac9f14a73ce882e816af5af8aa3b37f00204a532f092ec49c8151f34fc4d85a9"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/MayCXC/clauditor-mcp/releases/download/v#{version}/clauditor-mcp-linux-arm64"
-      sha256 "20a0dd48a7f0b12b6768142520e266ed8d8658683022dc5f2f88c968cd2d84c0"
+      sha256 "f32ef35cb4077ee41d0d52b41b8c038e5c39792bceae391f87733665ab0dec86"
     else
       url "https://github.com/MayCXC/clauditor-mcp/releases/download/v#{version}/clauditor-mcp-linux-x64"
-      sha256 "82fa3000a093d128f3162283e31c73a3b364e83a6d3e7fb442f5a72beb41e891"
+      sha256 "513b068448121a4c3aa82fb678eee340d0e4427cd2d9a69fc46b6dcaeb94b5ec"
     end
   end
 
