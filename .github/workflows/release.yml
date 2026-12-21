@@ -155,11 +155,7 @@ jobs:
 
       # Artifacts lose file modes, so restore executable bits before packing:
       # https://github.com/biomejs/biome/blob/39013928152a4b2329b166e9db682a433e3713c0/packages/%40biomejs/biome/scripts/generate-packages.mjs#L67-L68
-      # Uses NPM_TOKEN when present for initial package bootstrap; once OIDC trusted
-      # publishers are configured on npmjs.com, removing the secret falls back to id-token.
       - name: Publish platform packages to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for dir in artifacts/npm-clauditor-mcp-*; do
             echo "Publishing $(basename $dir)..."
@@ -172,7 +168,6 @@ jobs:
       - name: Publish root package to npm
         env:
           TAG: ${{ github.ref_name }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           node -e "
             const fs = require('fs');
