@@ -1,6 +1,6 @@
 {
   "name": "clauditor-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "MCP server for inspecting and messaging live Claude Code sessions over peerProtocol:1",
   "type": "module",
   "license": "BSD-3-Clause",
