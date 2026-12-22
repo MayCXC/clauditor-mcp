@@ -464,7 +464,7 @@ export function createClauditorServer(bridge: PeerBridge, opts: ClauditorServerO
         session: z.string().optional().describe("Target live session name, id, sessionId, or pid"),
         message: z.string().min(1).max(MAX_SEND_CHARS).describe("Plain-text message body"),
         fromName: z.string().min(1).max(MAX_FROM_NAME_CODEPOINTS).optional().describe("Sender label in the cross-session envelope (defaults to server peer name)"),
-        notifyWhenIdle: z.boolean().optional().describe("Subscribe to a one-shot peer_idle_notice when the session finishes its turn (default true)"),
+        notifyWhenIdle: z.boolean().optional().describe("Subscribe to a one-shot peer_idle_notice when the session finishes its turn (default false)"),
         priority: z.enum(["next", "now", "later"]).optional().describe('Delivery queue priority (default "next")'),
       }),
       outputSchema: z.object({

@@ -641,16 +641,24 @@ describe("PeerBridge UDS transport and correlation", () => {
         socketPath: peer.socketPath,
       };
 
-      const receipt = await bridge.sendMessage({ target, message: "Please verify." });
+      const defaultReceipt = await bridge.sendMessage({ target, message: "Default without idle." });
+      expect(defaultReceipt.authenticated).toBe(true);
+      expect(defaultReceipt.idleMsgId).toBeUndefined();
+      for (let i = 0; i < 20 && peer.received.length < 2; i++) await Bun.sleep(10);
+      expect(peer.received).toHaveLength(2);
+      expect(peer.received[0]).toEqual({ type: "auth", token });
+      expect(peer.received[1]?.type).toBe("user");
+
+      const receipt = await bridge.sendMessage({ target, message: "Please verify.", notifyWhenIdle: true });
       expect(receipt.authenticated).toBe(true);
       expect(receipt.idleMsgId).toBeDefined();
 
       // Wait briefly for mock peer to read the 3 frames (auth, user, notify_when_idle).
-      for (let i = 0; i < 20 && peer.received.length < 3; i++) await Bun.sleep(10);
-      expect(peer.received).toHaveLength(3);
-      expect(peer.received[0]).toEqual({ type: "auth", token });
-      expect(peer.received[1]?.type).toBe("user");
-      expect(peer.received[2]?.action).toBe("notify_when_idle");
+      for (let i = 0; i < 20 && peer.received.length < 5; i++) await Bun.sleep(10);
+      expect(peer.received).toHaveLength(5);
+      expect(peer.received[2]).toEqual({ type: "auth", token });
+      expect(peer.received[3]?.type).toBe("user");
+      expect(peer.received[4]?.action).toBe("notify_when_idle");
 
       // Uncorrelated notice and untracked peer must be dropped.
       bridge.receiveLine(
@@ -816,6 +824,7 @@ describe("PeerBridge UDS transport and correlation", () => {
           socketPath: peer.socketPath,
         },
         message: "Still delivered without idle notice",
+        notifyWhenIdle: true,
       });
       expect(receipt.idleMsgId).toBeUndefined();
       for (let i = 0; i < 20 && peer.received.length < 1; i++) await Bun.sleep(10);

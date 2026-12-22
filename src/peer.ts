@@ -543,7 +543,7 @@ export class PeerBridge {
     });
 
     let idleMsgId: string | undefined;
-    if (params.notifyWhenIdle !== false && peerSupportsIdleNotice(target)) {
+    if (params.notifyWhenIdle === true && peerSupportsIdleNotice(target)) {
       idleMsgId = randomUUID();
       frames.push({
         msgV: PEER_PROTOCOL_VERSION,
